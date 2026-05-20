@@ -1,0 +1,18 @@
+[project]
+name = "react-hotpotqa"
+version = "0.1.0"
+description = "A minimal uv-managed project for reproducing ReAct experiments on HotPotQA."
+requires-python = ">=3.11"
+readme = "README.md"
+dependencies = [
+    "datasets>=4.8.5",
+    "matplotlib>=3.10.9",
+    "openai>=2.37.0",
+    "orjson>=3.11.9",
+    "pandas>=3.0.3",
+    "python-dotenv>=1.2.2",
+    "rank-bm25>=0.2.2",
+    "regex>=2026.5.9",
+    "rich>=15.0.0",
+    "tqdm>=4.67.3",
+]
