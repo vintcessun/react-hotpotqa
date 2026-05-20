@@ -100,6 +100,48 @@ uv run scripts/test_llm.py
 
 如果脚本能打印模型回复，并且 `llama-swap` UI 中出现请求记录，说明本地模型 API 已经联通。
 
+## 双后端推理
+
+当前项目的推理部分支持两种 backend：
+
+- `openai`：调用本地 `llama-swap` 提供的 OpenAI-compatible API。
+- `hf`：直接使用 `transformers + torch` 在本机 GPU 上推理。
+
+现在各个 prompting 脚本默认使用 `openai` backend，也就是继续走本地 `llama-swap` 路线。如果希望切换到本机 HF 推理，只需要显式传入：
+
+```powershell
+--backend hf
+```
+
+### HF backend 推荐参数
+
+如果本机是类似 RTX 4060 8GB 这样的显卡，建议：
+
+- 增加 `--load-in-4bit`
+- 将 `--max-tokens` 或 `--max-new-tokens` 控制在 `512` 或 `1024`
+
+如果显存比较充足，也可以不使用 4bit，直接使用默认的 `fp16/bf16` 自动推理配置。
+
+### HF backend smoke test
+
+HF base Direct：
+
+```powershell
+uv run scripts/run_baseline.py --method direct --backend hf --model-name-or-path models/Qwen2.5-3B-Instruct --input data/hotpotqa_dev_100.jsonl --output outputs/direct_hf_test_5.jsonl --limit 5 --load-in-4bit
+```
+
+HF base ReAct：
+
+```powershell
+uv run scripts/run_react.py --backend hf --model-name-or-path models/Qwen2.5-3B-Instruct --input data/hotpotqa_dev_100.jsonl --output outputs/react_hf_test_5.jsonl --limit 5 --max-steps 15 --topk 3 --load-in-4bit
+```
+
+HF LoRA ReAct：
+
+```powershell
+uv run scripts/run_react.py --backend hf --model-name-or-path models/Qwen2.5-3B-Instruct --adapter-dir outputs/lora_react_100 --input data/hotpotqa_dev_100.jsonl --output outputs/react_hf_lora_test_5.jsonl --limit 5 --max-steps 15 --topk 3 --load-in-4bit
+```
+
 ## 数据准备
 
 准备 100 条 validation 样本：
@@ -133,13 +175,13 @@ uv run scripts/prepare_hotpotqa.py --split validation --limit -1 --output data/h
 运行 Direct / Standard：
 
 ```powershell
-uv run scripts/run_baseline.py --method direct --input data/hotpotqa_dev_100.jsonl --output outputs/direct_results_100.jsonl --limit 100
+uv run scripts/run_baseline.py --method direct --backend hf --model-name-or-path models/Qwen2.5-3B-Instruct --input data/hotpotqa_dev_100.jsonl --output outputs/direct_results_100.jsonl --limit 100
 ```
 
 运行 CoT：
 
 ```powershell
-uv run scripts/run_baseline.py --method cot --input data/hotpotqa_dev_100.jsonl --output outputs/cot_results_100.jsonl --limit 100
+uv run scripts/run_baseline.py --method cot --backend hf --model-name-or-path models/Qwen2.5-3B-Instruct --input data/hotpotqa_dev_100.jsonl --output outputs/cot_results_100.jsonl --limit 100
 ```
 
 `run_baseline.py` 会读取 JSONL 数据、构造 prompt、调用本地模型、提取短答案、计算 EM，并保存 JSONL 结果。
@@ -159,13 +201,13 @@ uv run scripts/test_retriever.py --input data/hotpotqa_dev_100.jsonl --index 0
 运行 Act-only：
 
 ```powershell
-uv run scripts/run_act.py --input data/hotpotqa_dev_100.jsonl --output outputs/act_results_100.jsonl --limit 100 --max-steps 7 --topk 3
+uv run scripts/run_act.py --backend hf --model-name-or-path models/Qwen2.5-3B-Instruct --input data/hotpotqa_dev_100.jsonl --output outputs/act_results_100.jsonl --limit 100 --max-steps 7 --topk 3
 ```
 
 运行 ReAct：
 
 ```powershell
-uv run scripts/run_react.py --input data/hotpotqa_dev_100.jsonl --output outputs/react_results_100.jsonl --limit 100 --max-steps 7 --topk 3
+uv run scripts/run_react.py --backend hf --model-name-or-path models/Qwen2.5-3B-Instruct --input data/hotpotqa_dev_100.jsonl --output outputs/react_results_100.jsonl --limit 100 --max-steps 7 --topk 3
 ```
 
 Act 和 ReAct 均支持以下动作：
@@ -237,6 +279,85 @@ uv run scripts/run_baseline.py --method cot --input data/hotpotqa_dev_full.jsonl
 uv run scripts/run_act.py --input data/hotpotqa_dev_full.jsonl --output outputs/act_results_full.jsonl --limit -1 --max-steps 7 --topk 3
 uv run scripts/run_react.py --input data/hotpotqa_dev_full.jsonl --output outputs/react_results_full.jsonl --limit -1 --max-steps 7 --topk 3
 uv run scripts/summarize_results.py --files outputs/direct_results_full.jsonl outputs/cot_results_full.jsonl outputs/act_results_full.jsonl outputs/react_results_full.jsonl --output-csv outputs/summary_full.csv --output-md outputs/summary_full.md
+```
+
+## LoRA/QLoRA 微调实验
+
+本项目额外提供 Figure 3 风格的 fine-tuning 课程级复现。这里的 fine-tuning 不是重新训练大模型，也不是全参微调，而是使用 LoRA/QLoRA 对 Qwen2.5-3B 进行 SFT，让模型学习不同方法的输出格式。
+
+需要注意：
+
+- 原论文使用 PaLM-8B、PaLM-62B 和 PaLM-540B。
+- 本项目使用 Qwen2.5-3B 作为课程级复现底座。
+- 原论文使用 3000 条由 ReAct 等方法生成且答案正确的轨迹进行微调。
+- 本项目不使用 validation 结果作为训练集，避免数据泄漏。
+- 本项目使用 HotPotQA train split 的 `supporting_facts` 构造 silver trajectories。
+- 目标是复现“小模型经过轨迹格式 SFT 后 ReAct 趋势更好”的思想，不保证数值与论文一致。
+
+### 1. 准备 HotPotQA train 数据
+
+```powershell
+uv run scripts/prepare_hotpotqa_train.py --limit 3000 --output data/hotpotqa_train_3000.jsonl
+```
+
+`limit=-1` 表示导出完整 train split。
+
+### 2. 构造四种 SFT 数据
+
+```powershell
+uv run scripts/build_sft_data.py --input data/hotpotqa_train_3000.jsonl --method standard --output data/sft_standard_3000.jsonl
+uv run scripts/build_sft_data.py --input data/hotpotqa_train_3000.jsonl --method cot --output data/sft_cot_3000.jsonl
+uv run scripts/build_sft_data.py --input data/hotpotqa_train_3000.jsonl --method act --output data/sft_act_3000.jsonl
+uv run scripts/build_sft_data.py --input data/hotpotqa_train_3000.jsonl --method react --output data/sft_react_3000.jsonl
+```
+
+四种数据格式：
+
+- `standard`：输入 question，输出 `Final Answer: <gold_answer>`。
+- `cot`：输入 question，输出由 supporting facts 模板化构造的 reasoning 和 `Final Answer`。
+- `act`：输入 question，输出 `Action / Observation / Finish` 轨迹，不包含 Thought。
+- `react`：输入 question，输出 `Thought / Action / Observation / Finish` 轨迹。
+
+### 3. 训练四个 LoRA adapter
+
+推荐使用纯文本模型 `Qwen/Qwen2.5-3B-Instruct`。HotPotQA 是纯文本任务，即使 prompting 阶段使用的是 Qwen2.5-VL，本微调实验也更适合使用 text-only Qwen2.5-3B-Instruct。
+
+```powershell
+uv run scripts/train_sft_lora.py --model-name-or-path Qwen/Qwen2.5-3B-Instruct --train-file data/sft_standard_3000.jsonl --output-dir outputs/lora_standard_3000 --num-train-epochs 1
+uv run scripts/train_sft_lora.py --model-name-or-path Qwen/Qwen2.5-3B-Instruct --train-file data/sft_cot_3000.jsonl --output-dir outputs/lora_cot_3000 --num-train-epochs 1
+uv run scripts/train_sft_lora.py --model-name-or-path Qwen/Qwen2.5-3B-Instruct --train-file data/sft_act_3000.jsonl --output-dir outputs/lora_act_3000 --num-train-epochs 1
+uv run scripts/train_sft_lora.py --model-name-or-path Qwen/Qwen2.5-3B-Instruct --train-file data/sft_react_3000.jsonl --output-dir outputs/lora_react_3000 --num-train-epochs 1
+```
+
+如果希望使用 QLoRA：
+
+```powershell
+uv run scripts/train_sft_lora.py --model-name-or-path Qwen/Qwen2.5-3B-Instruct --train-file data/sft_react_3000.jsonl --output-dir outputs/lora_react_3000 --num-train-epochs 1 --qlora true
+```
+
+显存不足时建议：
+
+- 先用 `--limit 300` 构造小规模 smoke test。
+- 开启 `--qlora true`。
+- 将 `--max-seq-length` 降到 `2048`。
+- 使用 `--per-device-train-batch-size 1`。
+- 将 `--gradient-accumulation-steps` 提高到 `16`。
+
+### 4. 评估 LoRA adapter
+
+微调后评估先采用“直接生成完整输出格式”的方式。`standard/cot` 直接生成答案，`act/react` 直接生成完整轨迹，然后从 `Finish[answer]` 或 `Final Answer:` 中抽取最终答案；这里暂不强制工具闭环。
+
+```powershell
+uv run scripts/eval_sft_model.py --model-name-or-path Qwen/Qwen2.5-3B-Instruct --adapter-dir outputs/lora_standard_3000 --method standard --input data/hotpotqa_dev_full.jsonl --output outputs/sft_standard_results_full.jsonl --limit -1
+uv run scripts/eval_sft_model.py --model-name-or-path Qwen/Qwen2.5-3B-Instruct --adapter-dir outputs/lora_cot_3000 --method cot --input data/hotpotqa_dev_full.jsonl --output outputs/sft_cot_results_full.jsonl --limit -1
+uv run scripts/eval_sft_model.py --model-name-or-path Qwen/Qwen2.5-3B-Instruct --adapter-dir outputs/lora_act_3000 --method act --input data/hotpotqa_dev_full.jsonl --output outputs/sft_act_results_full.jsonl --limit -1
+uv run scripts/eval_sft_model.py --model-name-or-path Qwen/Qwen2.5-3B-Instruct --adapter-dir outputs/lora_react_3000 --method react --input data/hotpotqa_dev_full.jsonl --output outputs/sft_react_results_full.jsonl --limit -1
+```
+
+### 5. 绘制 Figure 3 风格图
+
+```powershell
+uv run scripts/plot_prompt_vs_finetune.py --prompt-standard outputs/direct_results_full.jsonl --prompt-cot outputs/cot_results_full.jsonl --prompt-act outputs/act_results_full.jsonl --prompt-react outputs/react_results_full.jsonl --sft-standard outputs/sft_standard_results_full.jsonl --sft-cot outputs/sft_cot_results_full.jsonl --sft-act outputs/sft_act_results_full.jsonl --sft-react outputs/sft_react_results_full.jsonl --output outputs/figure3_reproduction.png
 ```
 
 ## 说明

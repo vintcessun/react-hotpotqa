@@ -2,17 +2,36 @@
 name = "react-hotpotqa"
 version = "0.1.0"
 description = "A minimal uv-managed project for reproducing ReAct experiments on HotPotQA."
-requires-python = ">=3.11"
+requires-python = "==3.12.*"
 readme = "README.md"
 dependencies = [
+    "accelerate>=1.13.0",
+    "bitsandbytes>=0.49.2",
     "datasets>=4.8.5",
+    "huggingface-hub>=1.15.0",
     "matplotlib>=3.10.9",
     "openai>=2.37.0",
     "orjson>=3.11.9",
     "pandas>=3.0.3",
+    "peft>=0.19.1",
     "python-dotenv>=1.2.2",
+    "qwen-vl-utils>=0.0.14",
     "rank-bm25>=0.2.2",
     "regex>=2026.5.9",
     "rich>=15.0.0",
+    "sentencepiece>=0.2.1",
+    "torch>=2.7,<2.12",
+    "torchvision>=0.22,<0.27",
     "tqdm>=4.67.3",
+    "transformers>=5.8.0",
+    "trl>=1.4.0",
 ]
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu128" }
+torchvision = { index = "pytorch-cu128" }
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true

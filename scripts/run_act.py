@@ -13,9 +13,10 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from src.act_agent import ActAgent  # noqa: E402
+from src.config import BASE_URL, DEFAULT_MAX_TOKENS, DEFAULT_TEMPERATURE, MODEL_NAME  # noqa: E402
 from src.evaluate import exact_match  # noqa: E402
-from src.llm_client import generate_response  # noqa: E402
-from src.utils import ensure_runtime_directories  # noqa: E402
+from src.llm_factory import create_llm_client  # noqa: E402
+from src.utils import append_jsonl_record, ensure_runtime_directories, load_existing_results, load_jsonl  # noqa: E402
 
 
 console = Console()
@@ -25,40 +26,20 @@ DEFAULT_OUTPUT = PROJECT_ROOT / "outputs" / "act_results_100.jsonl"
 
 def parse_args():
     parser = ArgumentParser(description="Run the action-only HotPotQA loop.")
+    parser.add_argument("--backend", choices=["openai", "hf"], default="openai")
+    parser.add_argument("--base-url", default=BASE_URL)
+    parser.add_argument("--model-name", default=MODEL_NAME)
+    parser.add_argument("--model-name-or-path", default="models/Qwen2.5-3B-Instruct")
+    parser.add_argument("--adapter-dir", type=Path, default=None)
+    parser.add_argument("--load-in-4bit", action="store_true")
+    parser.add_argument("--temperature", type=float, default=DEFAULT_TEMPERATURE)
+    parser.add_argument("--max-tokens", type=int, default=DEFAULT_MAX_TOKENS)
     parser.add_argument("--input", type=Path, default=DEFAULT_INPUT)
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument("--limit", type=int, default=100)
     parser.add_argument("--max-steps", type=int, default=7)
     parser.add_argument("--topk", type=int, default=3)
     return parser.parse_args()
-
-
-def load_jsonl(path: Path, limit: int | None = None) -> list[dict]:
-    samples: list[dict] = []
-    effective_limit = None if limit == -1 else limit
-    with path.open("rb") as f:
-        for line in f:
-            if line.strip():
-                samples.append(orjson.loads(line))
-            if effective_limit is not None and len(samples) >= effective_limit:
-                break
-    return samples
-
-
-def load_existing_results(path: Path) -> tuple[list[dict], dict[str, dict]]:
-    if not path.exists():
-        return [], {}
-
-    records = load_jsonl(path)
-    by_id = {item["id"]: item for item in records}
-    return records, by_id
-
-
-def append_result(path: Path, record: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("ab") as f:
-        f.write(orjson.dumps(record))
-        f.write(b"\n")
 
 
 def safe_preview(record: dict) -> str:
@@ -76,9 +57,19 @@ def main() -> None:
 
     samples = load_jsonl(args.input, limit=args.limit)
     _, existing_by_id = load_existing_results(args.output)
+    llm_client = create_llm_client(
+        backend=args.backend,
+        base_url=args.base_url,
+        model_name=args.model_name,
+        model_name_or_path=args.model_name_or_path,
+        adapter_dir=str(args.adapter_dir) if args.adapter_dir else None,
+        load_in_4bit=args.load_in_4bit,
+        temperature=args.temperature,
+        max_tokens=args.max_tokens,
+    )
 
     agent = ActAgent(
-        llm_client=generate_response,
+        llm_client=llm_client,
         max_steps=args.max_steps,
         topk=args.topk,
     )
@@ -101,7 +92,7 @@ def main() -> None:
             "em": em,
             "failed_reason": agent_result["failed_reason"],
         }
-        append_result(args.output, record)
+        append_jsonl_record(args.output, record)
         existing_by_id[record["id"]] = record
 
         console.print(
