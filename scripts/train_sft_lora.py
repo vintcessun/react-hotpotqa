@@ -28,6 +28,22 @@ from src.utils import load_jsonl  # noqa: E402
 console = Console()
 
 
+def find_latest_checkpoint(output_dir: Path) -> Path | None:
+    checkpoints = []
+    for path in output_dir.glob("checkpoint-*"):
+        if not path.is_dir():
+            continue
+        try:
+            step = int(path.name.split("-")[-1])
+        except ValueError:
+            continue
+        checkpoints.append((step, path))
+    if not checkpoints:
+        return None
+    checkpoints.sort(key=lambda item: item[0])
+    return checkpoints[-1][1]
+
+
 def parse_bool(value: str | bool) -> bool:
     if isinstance(value, bool):
         return value
@@ -171,7 +187,12 @@ def main() -> None:
         train_dataset=train_dataset,
         data_collator=DataCollatorForLanguageModeling(tokenizer=tokenizer, mlm=False),
     )
-    trainer.train()
+    latest_checkpoint = find_latest_checkpoint(args.output_dir)
+    if latest_checkpoint is not None:
+        console.print(f"Resuming from checkpoint: [cyan]{latest_checkpoint}[/cyan]")
+        trainer.train(resume_from_checkpoint=str(latest_checkpoint))
+    else:
+        trainer.train()
 
     model.save_pretrained(args.output_dir)
     tokenizer.save_pretrained(args.output_dir)
